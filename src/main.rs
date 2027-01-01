@@ -14,12 +14,7 @@ fn print_version(program: &str, as_json: bool) {
 
     if as_json {
         println!(
-            "{{\
-            \"program\":\"{}\",\
-            \"version\":\"{}\",\
-            \"hash\":\"{}\",\
-            \"build_at\":\"{}\"\
-            }}",
+            "{{\"program\":\"{}\",\"version\":\"{}\",\"hash\":\"{}\",\"build_at\":\"{}\"}}",
             program, version, hash, build_at,
         );
         return;
@@ -35,32 +30,34 @@ fn print_version(program: &str, as_json: bool) {
 /// Returns a tuple of `<value, key>` with the date from a
 /// JSON object.
 fn extract_date(obj: &json::JsonValue) -> Option<(DateTime<FixedOffset>, &'static str)> {
-    let possible_keys = ["ts", "time", "timestamp"];
-
-    let prop_key = possible_keys.iter().find(|x| obj.has_key(x));
-    if prop_key.is_none() {
-        return None;
-    }
-    let prop = prop_key.unwrap();
-    let ts = obj[*prop].as_str().unwrap();
-    match DateTime::parse_from_rfc3339(ts) {
-        Ok(v) => return Some((v, prop)),
-        Err(_) => return None,
-    };
+    let (value, key) = get_key_from(obj, &["ts", "time", "timestamp"])?;
+    let date = DateTime::parse_from_rfc3339(value).ok()?;
+    Some((date, key))
 }
 
 /// Returns a (value, key) pair of the object's severity.
 fn extract_severity(obj: &json::JsonValue) -> Option<(&str, &'static str)> {
-    let possible_keys = ["severity", "level", "lvl"];
+    get_key_from(obj, &["severity", "level", "lvl"])
+}
 
-    let prop_key = possible_keys.iter().find(|x| obj.has_key(x));
+/// Gets the message from a JSON object.
+///
+/// Returns the message and its key. Returns `None` if the object has no
+/// message or if the message is not a string.
+fn extract_message(obj: &json::JsonValue) -> Option<(&str, &'static str)> {
+    get_key_from(obj, &["message", "msg"])
+}
 
-    if prop_key.is_none() {
-        return None;
-    }
-    let prop = prop_key.unwrap();
-    let lvl = obj[*prop].as_str().clone();
-    Some((lvl?, prop))
+/// Finds the first key from `keys` that is in the JSON object.
+///
+/// Returns the value and the key. Returns `None` if the object has none of
+/// the keys or if the value is not a string.
+fn get_key_from<'a>(
+    obj: &'a json::JsonValue,
+    keys: &[&'static str],
+) -> Option<(&'a str, &'static str)> {
+    let key = *keys.iter().find(|k| obj.has_key(k))?;
+    Some((obj[key].as_str()?, key))
 }
 
 fn format_line(mut obj: json::JsonValue, _mode: &Output, color_output: bool) -> String {
@@ -89,21 +86,20 @@ fn format_line(mut obj: json::JsonValue, _mode: &Output, color_output: bool) -> 
         None => result.push_str(" [UNKNOWN]"),
     };
 
-    if obj.has_key("component") {
-        let cmpt = obj["component"].as_str().unwrap();
+    if let Some((cmpt, key)) = get_key_from(&obj, &["component"]) {
         result.push(' ');
         result.push_str(colorizer(cmpt, colors::Color::Cyan).as_str());
+        obj.remove(key);
     }
 
-    if obj.has_key("message") {
-        result.push(' ');
-        result.push_str(obj["message"].as_str().unwrap());
-    } else {
-        result.push_str(" <no message>");
-    }
-
-    obj.remove("message");
-    obj.remove("component");
+    match extract_message(&obj) {
+        Some(t) => {
+            result.push(' ');
+            result.push_str(t.0);
+            obj.remove(t.1);
+        }
+        None => result.push_str(" <no message>"),
+    };
 
     // Dump the YAML object
     let mut out_str = String::new();
@@ -167,8 +163,10 @@ fn parse_args(opts: &getopts::Options) -> ArgsResult {
     Ok(Args {
         program_name: std::string::String::from(
             std::path::Path::new(&cmd_args[0])
-                .file_name().unwrap()
-                .to_str().unwrap(),
+                .file_name()
+                .unwrap()
+                .to_str()
+                .unwrap(),
         ),
         output: match matches.opt_default("output", "normal") {
             Some(x) if x == "normal" => Output::Normal,
@@ -262,5 +260,24 @@ mod test {
         let expected = String::from("00:00:000.000 [INFO ] hi");
         let output = format_line(input_json, &Output::Normal, false);
         assert_eq!(output, expected);
+    }
+
+    #[test]
+    fn prints_message_from_msg_key() {
+        let input_json = json::parse(r#"{"msg":"hi","severity":"info"}"#).unwrap();
+        let output = format_line(input_json, &Output::Normal, false);
+        assert_eq!(output, "00:00:000.000 [INFO ] hi");
+    }
+
+    #[test]
+    fn does_not_panic_on_malformed_fields() {
+        let input_json = json::parse(r#"{"ts":"nope","level":30,"component":7,"msg":5}"#).unwrap();
+        let output = format_line(input_json, &Output::Normal, false);
+        assert!(output.starts_with("00:00:000.000 [UNKNOWN] <no message>"));
+        // The output must show the values that are not valid.
+        assert!(output.contains("ts: nope"));
+        assert!(output.contains("level: 30"));
+        assert!(output.contains("component: 7"));
+        assert!(output.contains("msg: 5"));
     }
 }
