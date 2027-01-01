@@ -206,8 +206,11 @@ fn main() {
     // println! for each line.
     let stdout = io::stdout();
     let mut handle = stdout.lock();
-    for line in io::stdin().lock().lines() {
-        let raw_line = line.unwrap();
+    for line in io::stdin().lock().split(b'\n') {
+        let bytes = line.unwrap();
+        let bytes = bytes.strip_suffix(b"\r").unwrap_or(&bytes);
+        // Bytes that are not valid UTF-8 must not stop the program.
+        let raw_line = String::from_utf8_lossy(bytes);
         let _ = match serde_json::from_str(&raw_line) {
             Ok(Value::Object(obj)) => {
                 writeln!(handle, "{}", format_line(obj, &args.output, args.color))

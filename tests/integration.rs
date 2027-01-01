@@ -124,3 +124,18 @@ fn component_extraction() {
         .assert()
         .stdout(expected_output);
 }
+
+#[test]
+fn continues_after_invalid_utf8() {
+    let input = b"caf\xe9\r\n{\"msg\":\"caf\xe9\"}\n{\"msg\":\"after\"}\n";
+    let expected_output = "caf\u{fffd}\n\
+        00:00:000.000 [UNKNOWN] caf\u{fffd}\n\
+        00:00:000.000 [UNKNOWN] after\n";
+
+    Command::cargo_bin("ff")
+        .unwrap()
+        .write_stdin(input.to_vec())
+        .assert()
+        .success()
+        .stdout(expected_output);
+}
