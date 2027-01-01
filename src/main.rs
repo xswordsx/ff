@@ -3,6 +3,7 @@ mod utils;
 
 use chrono::{DateTime, FixedOffset};
 use getopts;
+use serde_json::{Map, Value};
 use std::io::{self, BufRead, Write};
 use yaml_rust::{YamlEmitter, YamlLoader};
 
@@ -29,14 +30,14 @@ fn print_version(program: &str, as_json: bool) {
 
 /// Returns a tuple of `<value, key>` with the date from a
 /// JSON object.
-fn extract_date(obj: &json::JsonValue) -> Option<(DateTime<FixedOffset>, &'static str)> {
+fn extract_date(obj: &Map<String, Value>) -> Option<(DateTime<FixedOffset>, &'static str)> {
     let (value, key) = get_key_from(obj, &["ts", "time", "timestamp"])?;
     let date = DateTime::parse_from_rfc3339(value).ok()?;
     Some((date, key))
 }
 
 /// Returns a (value, key) pair of the object's severity.
-fn extract_severity(obj: &json::JsonValue) -> Option<(&str, &'static str)> {
+fn extract_severity(obj: &Map<String, Value>) -> Option<(&str, &'static str)> {
     get_key_from(obj, &["severity", "level", "lvl"])
 }
 
@@ -44,7 +45,7 @@ fn extract_severity(obj: &json::JsonValue) -> Option<(&str, &'static str)> {
 ///
 /// Returns the message and its key. Returns `None` if the object has no
 /// message or if the message is not a string.
-fn extract_message(obj: &json::JsonValue) -> Option<(&str, &'static str)> {
+fn extract_message(obj: &Map<String, Value>) -> Option<(&str, &'static str)> {
     get_key_from(obj, &["message", "msg"])
 }
 
@@ -53,14 +54,14 @@ fn extract_message(obj: &json::JsonValue) -> Option<(&str, &'static str)> {
 /// Returns the value and the key. Returns `None` if the object has none of
 /// the keys or if the value is not a string.
 fn get_key_from<'a>(
-    obj: &'a json::JsonValue,
+    obj: &'a Map<String, Value>,
     keys: &[&'static str],
 ) -> Option<(&'a str, &'static str)> {
-    let key = *keys.iter().find(|k| obj.has_key(k))?;
+    let key = *keys.iter().find(|k| obj.contains_key(**k))?;
     Some((obj[key].as_str()?, key))
 }
 
-fn format_line(mut obj: json::JsonValue, _mode: &Output, color_output: bool) -> String {
+fn format_line(mut obj: Map<String, Value>, _mode: &Output, color_output: bool) -> String {
     let mut result = String::default();
 
     let colorizer: fn(&str, colors::Color) -> String = match color_output {
@@ -72,7 +73,7 @@ fn format_line(mut obj: json::JsonValue, _mode: &Output, color_output: bool) -> 
     match extract_date(&obj) {
         Some(t) => {
             result.push_str(format!("{}", t.0.format("%H:%M:%S%.3f")).as_str());
-            obj.remove(t.1);
+            obj.shift_remove(t.1);
         }
         None => result.push_str("00:00:000.000"),
     };
@@ -81,7 +82,7 @@ fn format_line(mut obj: json::JsonValue, _mode: &Output, color_output: bool) -> 
         Some(t) => {
             result.push(' ');
             result.push_str(severity_fmt(t.0, colorizer).as_str());
-            obj.remove(t.1);
+            obj.shift_remove(t.1);
         }
         None => result.push_str(" [UNKNOWN]"),
     };
@@ -89,14 +90,14 @@ fn format_line(mut obj: json::JsonValue, _mode: &Output, color_output: bool) -> 
     if let Some((cmpt, key)) = get_key_from(&obj, &["component"]) {
         result.push(' ');
         result.push_str(colorizer(cmpt, colors::Color::Cyan).as_str());
-        obj.remove(key);
+        obj.shift_remove(key);
     }
 
     match extract_message(&obj) {
         Some(t) => {
             result.push(' ');
             result.push_str(t.0);
-            obj.remove(t.1);
+            obj.shift_remove(t.1);
         }
         None => result.push_str(" <no message>"),
     };
@@ -104,7 +105,7 @@ fn format_line(mut obj: json::JsonValue, _mode: &Output, color_output: bool) -> 
     // Dump the YAML object
     let mut out_str = String::new();
     {
-        let doc = YamlLoader::load_from_str(obj.dump().as_str()).unwrap();
+        let doc = YamlLoader::load_from_str(Value::Object(obj).to_string().as_str()).unwrap();
         let mut emitter = YamlEmitter::new(&mut out_str);
         emitter.dump(&doc[0]).unwrap(); // dump the YAML object to a String
     }
@@ -217,9 +218,9 @@ fn main() {
     let mut handle = stdout.lock();
     for line in io::stdin().lock().lines() {
         let raw_line = line.unwrap();
-        let _ = match json::parse(&raw_line) {
-            Ok(val) if val.is_object() => {
-                writeln!(handle, "{}", format_line(val, &args.output, args.color))
+        let _ = match serde_json::from_str(&raw_line) {
+            Ok(Value::Object(obj)) => {
+                writeln!(handle, "{}", format_line(obj, &args.output, args.color))
             }
             _ => {
                 writeln!(handle, "{}", &raw_line)
@@ -243,7 +244,7 @@ mod test {
             let [key, value] = [tup.0, tup.1];
             let input_str = format!("{{\"{}\":\"{}\"}}", key, value);
 
-            let input = json::parse(input_str.as_str()).unwrap();
+            let input = serde_json::from_str(input_str.as_str()).unwrap();
             let result = extract_date(&input).unwrap();
 
             let result_key = result.1;
@@ -256,7 +257,7 @@ mod test {
     #[test]
     fn prints_zeroes_on_missing_timestamp() {
         let input_str = r#"{"message":"hi","severity":"info"}"#;
-        let input_json: json::JsonValue = json::parse(input_str).unwrap();
+        let input_json: Map<String, Value> = serde_json::from_str(input_str).unwrap();
         let expected = String::from("00:00:000.000 [INFO ] hi");
         let output = format_line(input_json, &Output::Normal, false);
         assert_eq!(output, expected);
@@ -264,14 +265,15 @@ mod test {
 
     #[test]
     fn prints_message_from_msg_key() {
-        let input_json = json::parse(r#"{"msg":"hi","severity":"info"}"#).unwrap();
+        let input_json = serde_json::from_str(r#"{"msg":"hi","severity":"info"}"#).unwrap();
         let output = format_line(input_json, &Output::Normal, false);
         assert_eq!(output, "00:00:000.000 [INFO ] hi");
     }
 
     #[test]
     fn does_not_panic_on_malformed_fields() {
-        let input_json = json::parse(r#"{"ts":"nope","level":30,"component":7,"msg":5}"#).unwrap();
+        let input_str = r#"{"ts":"nope","level":30,"component":7,"msg":5}"#;
+        let input_json = serde_json::from_str(input_str).unwrap();
         let output = format_line(input_json, &Output::Normal, false);
         assert!(output.starts_with("00:00:000.000 [UNKNOWN] <no message>"));
         // The output must show the values that are not valid.
