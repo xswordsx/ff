@@ -1,9 +1,11 @@
+use std::io::IsTerminal;
+
 /// An implementation of https://bixense.com/clicolors/
 fn clicolor() -> bool {
     let color_var = std::env::var("CLICOLOR").unwrap_or(String::from("1"));
     let force_color = std::env::var("CLICOLOR_FORCE").unwrap_or(String::from("0"));
 
-    if (color_var != "0" && atty::is(atty::Stream::Stdout)) || force_color != "0" {
+    if (color_var != "0" && std::io::stdout().is_terminal()) || force_color != "0" {
         return true;
     }
     return false;
