@@ -4,21 +4,21 @@
 /// Takes into account the `CLICOLOR`, `CLICOLOR_FORCE` and
 /// `NO_COLOR` variables.
 ///
-pub fn colorize(s: &str, color: Color) -> std::string::String {
+pub fn colorize(s: &str, color: Color) -> String {
     match color {
-        Color::None => return String::from(s),
+        Color::None => String::from(s),
 
-        Color::Black => return black(s),
-        Color::Red => return red(s),
-        Color::Green => return green(s),
-        Color::Yellow => return yellow(s),
-        Color::Blue => return blue(s),
-        Color::Magenta => return magenta(s),
-        Color::Cyan => return cyan(s),
-        Color::White => return white(s),
-        Color::Gray => return gray(s),
+        Color::Black => black(s),
+        Color::Red => red(s),
+        Color::Green => green(s),
+        Color::Yellow => yellow(s),
+        Color::Blue => blue(s),
+        Color::Magenta => magenta(s),
+        Color::Cyan => cyan(s),
+        Color::White => white(s),
+        Color::Gray => gray(s),
 
-        Color::Bold => return bold(s),
+        Color::Bold => bold(s),
     }
 }
 
@@ -52,7 +52,7 @@ pub enum Color {
 macro_rules! color_fn {
     ($name: ident, $ansi_color: literal) => {
         /// Colors `s` in the named color (ANSI).
-        fn $name(s: &str) -> std::string::String {
+        fn $name(s: &str) -> String {
             format!(concat!("\x1B[", stringify!($ansi_color), "m{}\x1B[0m"), s)
         }
     };

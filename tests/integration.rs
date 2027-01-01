@@ -1,5 +1,4 @@
 use assert_cmd::Command;
-use std::string::String;
 
 macro_rules! test_plain_type {
     ($func_name:ident, $val:expr) => {
@@ -67,7 +66,7 @@ fn sanity_check_color() {
     expected_output.push_str("\x1B[90m\n");
     expected_output.push_str("  nested_1:\n");
     expected_output.push_str("    nested_2: correct!\x1B[0m");
-    expected_output.push_str("\n");
+    expected_output.push('\n');
 
     Command::cargo_bin("ff")
         .unwrap()

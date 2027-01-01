@@ -5,20 +5,17 @@ fn clicolor() -> bool {
     let color_var = std::env::var("CLICOLOR").unwrap_or(String::from("1"));
     let force_color = std::env::var("CLICOLOR_FORCE").unwrap_or(String::from("0"));
 
-    if (color_var != "0" && std::io::stdout().is_terminal()) || force_color != "0" {
-        return true;
-    }
-    return false;
+    (color_var != "0" && std::io::stdout().is_terminal()) || force_color != "0"
 }
 
 /// Returns whether the output should be colored based on the environment.
 pub fn color_from_env() -> bool {
     match std::env::var("NO_COLOR") {
         // If set (regardless to what) -> don't color output.
-        Ok(_) => return false,
+        Ok(_) => false,
 
         // Var is not present, bad unicode
-        Err(_) => return clicolor(),
+        Err(_) => clicolor(),
     }
 }
 

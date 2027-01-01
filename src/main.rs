@@ -3,8 +3,7 @@ mod fields;
 mod timestamp;
 mod utils;
 
-use getopts;
-use serde_json::{Map, Value};
+use serde_json::{json, Map, Value};
 use std::io::{self, BufRead, Write};
 
 fn print_version(program: &str, as_json: bool) {
@@ -14,10 +13,13 @@ fn print_version(program: &str, as_json: bool) {
     let build_at = option_env!("BUILD_AT").unwrap_or("1970-01-01");
 
     if as_json {
-        println!(
-            "{{\"program\":\"{}\",\"version\":\"{}\",\"hash\":\"{}\",\"build_at\":\"{}\"}}",
-            program, version, hash, build_at,
-        );
+        let info = json!({
+            "program": program,
+            "version": version,
+            "hash": hash,
+            "build_at": build_at,
+        });
+        println!("{}", info);
         return;
     }
 
@@ -25,7 +27,6 @@ fn print_version(program: &str, as_json: bool) {
         "{} version {} build {} built at {}",
         program, version, hash, build_at,
     );
-    return;
 }
 
 /// Returns a tuple of `<value, key>` with the time of day from a
@@ -70,33 +71,30 @@ fn format_line(mut obj: Map<String, Value>, _mode: &Output, color_output: bool) 
 
     // TODO: Implement --short timestamp
     match extract_time(&obj) {
-        Some(t) => {
-            result.push_str(t.0.as_str());
-            obj.shift_remove(t.1);
+        Some((time, key)) => {
+            result.push_str(&time);
+            obj.shift_remove(key);
         }
         None => result.push_str("00:00:000.000"),
     };
 
     match extract_severity(&obj) {
-        Some(t) => {
-            result.push(' ');
-            result.push_str(severity_fmt(t.0, colorizer).as_str());
-            obj.shift_remove(t.1);
+        Some((severity, key)) => {
+            result += &format!(" {}", severity_fmt(severity, colorizer));
+            obj.shift_remove(key);
         }
         None => result.push_str(" [UNKNOWN]"),
     };
 
     if let Some((cmpt, key)) = get_key_from(&obj, &["component"]) {
-        result.push(' ');
-        result.push_str(colorizer(cmpt, colors::Color::Cyan).as_str());
+        result += &format!(" {}", colorizer(cmpt, colors::Color::Cyan));
         obj.shift_remove(key);
     }
 
     match extract_message(&obj) {
-        Some(t) => {
-            result.push(' ');
-            result.push_str(t.0);
-            obj.shift_remove(t.1);
+        Some((message, key)) => {
+            result += &format!(" {}", message);
+            obj.shift_remove(key);
         }
         None => result.push_str(" <no message>"),
     };
@@ -104,24 +102,24 @@ fn format_line(mut obj: Map<String, Value>, _mode: &Output, color_output: bool) 
     if !obj.is_empty() {
         let mut other_fields = String::from("\n  ");
         fields::write_value(&mut other_fields, &Value::Object(obj), 2);
-        result.push_str(colorizer(other_fields.as_str(), colors::Color::Gray).as_str());
+        result.push_str(&colorizer(&other_fields, colors::Color::Gray));
     }
 
-    return result;
+    result
 }
 
 fn severity_fmt(s: &str, colorizer: fn(&str, colors::Color) -> String) -> String {
     // TODO: Support short version
     match s {
-        "trace" => return format!("[{}]", colorizer("TRACE", colors::Color::None)),
-        "debug" => return format!("[{}]", colorizer("DEBUG", colors::Color::Bold)),
-        "info" => return format!("[{} ]", colorizer("INFO", colors::Color::Green)),
-        "warn" => return format!("[{} ]", colorizer("WARN", colors::Color::Yellow)),
-        "warning" => return format!("[{} ]", colorizer("WARN", colors::Color::Yellow)),
-        "error" => return format!("[{}]", colorizer("ERROR", colors::Color::Red)),
-        "fatal" => return format!("[{}]", colorizer("FATAL", colors::Color::Bold)),
+        "trace" => format!("[{}]", colorizer("TRACE", colors::Color::None)),
+        "debug" => format!("[{}]", colorizer("DEBUG", colors::Color::Bold)),
+        "info" => format!("[{} ]", colorizer("INFO", colors::Color::Green)),
+        "warn" => format!("[{} ]", colorizer("WARN", colors::Color::Yellow)),
+        "warning" => format!("[{} ]", colorizer("WARN", colors::Color::Yellow)),
+        "error" => format!("[{}]", colorizer("ERROR", colors::Color::Red)),
+        "fatal" => format!("[{}]", colorizer("FATAL", colors::Color::Bold)),
 
-        _ => return String::from(s),
+        _ => String::from(s),
     }
 }
 
@@ -139,7 +137,7 @@ enum Output {
 
 #[derive(Debug)]
 struct Args {
-    program_name: std::string::String,
+    program_name: String,
     output: Output,
     help: bool,
     json: bool,
@@ -147,14 +145,14 @@ struct Args {
     version: bool,
 }
 
-type ArgsResult = Result<Args, std::string::String>;
+type ArgsResult = Result<Args, String>;
 
 fn parse_args(opts: &getopts::Options) -> ArgsResult {
     let cmd_args: Vec<String> = std::env::args().collect();
     let matches = opts.parse(&cmd_args[1..]).unwrap();
 
     Ok(Args {
-        program_name: std::string::String::from(
+        program_name: String::from(
             std::path::Path::new(&cmd_args[0])
                 .file_name()
                 .unwrap()
