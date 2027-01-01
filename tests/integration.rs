@@ -139,3 +139,20 @@ fn continues_after_invalid_utf8() {
         .success()
         .stdout(expected_output);
 }
+
+#[test]
+fn shows_usage_for_incorrect_options() {
+    for (option, message) in [
+        ("--nope", "Unrecognized option: 'nope'\n"),
+        ("--output", "Argument to option 'output' missing\n"),
+    ] {
+        let assert = Command::cargo_bin("ff")
+            .unwrap()
+            .arg(option)
+            .assert()
+            .code(1)
+            .stderr(message);
+        let stdout = String::from_utf8_lossy(&assert.get_output().stdout);
+        assert!(stdout.starts_with("Usage: ff [options]"));
+    }
+}

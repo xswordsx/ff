@@ -149,7 +149,7 @@ type ArgsResult = Result<Args, String>;
 
 fn parse_args(opts: &getopts::Options) -> ArgsResult {
     let cmd_args: Vec<String> = std::env::args().collect();
-    let matches = opts.parse(&cmd_args[1..]).unwrap();
+    let matches = opts.parse(&cmd_args[1..]).map_err(|e| e.to_string())?;
 
     Ok(Args {
         program_name: String::from(
