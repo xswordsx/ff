@@ -1,0 +1,117 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+    # Test the builds when this file changes. Only a tag makes a release.
+    branches: ['**']
+    paths: ['.github/workflows/release.yml']
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      build_at: ${{ steps.time.outputs.build_at }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: version
+        name: Compare the tag with the version in Cargo.toml
+        run: |
+          expected="v$(cargo metadata --locked --no-deps --format-version 1 | jq -r '.packages[0].version')"
+          version="$expected-test"
+          if [ "$GITHUB_REF_TYPE" = "tag" ]; then
+            version="$GITHUB_REF_NAME"
+            if [ "$version" != "$expected" ]; then
+              echo "::error::The tag is $version, but the version in Cargo.toml is $expected."
+              exit 1
+            fi
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - id: time
+        name: Set one build time for all the binaries
+        run: echo "build_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
+
+  test:
+    # For branches, the test workflow runs these tests.
+    if: github.ref_type == 'tag'
+    uses: ./.github/workflows/test.yml
+
+  build:
+    needs: version
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux
+            os: ubuntu-latest
+            # This target makes a static binary that runs on all distributions.
+            targets: x86_64-unknown-linux-musl
+          - name: osx
+            os: macos-latest
+            targets: aarch64-apple-darwin x86_64-apple-darwin
+          - name: windows
+            os: windows-latest
+            targets: x86_64-pc-windows-msvc
+            extension: .exe
+            # Do not make the Visual C++ runtime necessary.
+            rustflags: -C target-feature=+crt-static
+    runs-on: ${{ matrix.os }}
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      BUILD_AT: ${{ needs.version.outputs.build_at }}
+      TARGETS: ${{ matrix.targets }}
+      RUSTFLAGS: ${{ matrix.rustflags }}
+      BINARY: ff_${{ matrix.name }}_${{ needs.version.outputs.version }}${{ matrix.extension }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build
+        run: |
+          export HASH="$(git rev-parse --short HEAD)"
+          for target in $TARGETS; do
+            rustup target add "$target"
+            cargo build --release --locked --target "$target"
+          done
+          if [ "$RUNNER_OS" = "macOS" ]; then
+            lipo -create -output "$BINARY" target/*-apple-darwin/release/ff
+            lipo "$BINARY" -verify_arch arm64 x86_64
+          else
+            cp "target/$TARGETS/release/ff${{ matrix.extension }}" "$BINARY"
+          fi
+      - name: Do a check of the binary
+        run: |
+          file "$BINARY"
+          "./$BINARY" --version | tee version.txt
+          grep -F "version $VERSION build $(git rev-parse --short HEAD) built at $BUILD_AT" version.txt
+          echo '{"level":"info","msg":"hello"}' | "./$BINARY" | tee output.txt
+          grep -F '00:00:000.000 [INFO ] hello' output.txt
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ env.BINARY }}
+          path: ${{ env.BINARY }}
+          if-no-files-found: error
+
+  release:
+    if: github.ref_type == 'tag'
+    needs: [version, test, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: binaries
+          merge-multiple: true
+      - name: Make a draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: gh release create "$VERSION" binaries/* --draft --verify-tag --generate-notes --title "$VERSION"
