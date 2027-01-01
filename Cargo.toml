@@ -6,9 +6,6 @@ edition = "2018"
 license = "MIT"
 
 [dependencies]
-chrono = { version = "0.4.20", default-features = false, features = ["std"] }
 getopts = "0.2"
 serde_json = { version = "1.0", features = ["arbitrary_precision", "preserve_order"] }
-yaml-rust = "0.4"
 assert_cmd = "1.0"
-paste = "1.0"

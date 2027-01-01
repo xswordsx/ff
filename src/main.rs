@@ -1,11 +1,11 @@
 mod colors;
+mod fields;
+mod timestamp;
 mod utils;
 
-use chrono::{DateTime, FixedOffset};
 use getopts;
 use serde_json::{Map, Value};
 use std::io::{self, BufRead, Write};
-use yaml_rust::{YamlEmitter, YamlLoader};
 
 fn print_version(program: &str, as_json: bool) {
     let fallback_version = format!("{}-dev", env!("CARGO_PKG_VERSION"));
@@ -28,12 +28,11 @@ fn print_version(program: &str, as_json: bool) {
     return;
 }
 
-/// Returns a tuple of `<value, key>` with the date from a
+/// Returns a tuple of `<value, key>` with the time of day from a
 /// JSON object.
-fn extract_date(obj: &Map<String, Value>) -> Option<(DateTime<FixedOffset>, &'static str)> {
+fn extract_time(obj: &Map<String, Value>) -> Option<(String, &'static str)> {
     let (value, key) = get_key_from(obj, &["ts", "time", "timestamp"])?;
-    let date = DateTime::parse_from_rfc3339(value).ok()?;
-    Some((date, key))
+    Some((timestamp::time_of_day(value)?, key))
 }
 
 /// Returns a (value, key) pair of the object's severity.
@@ -70,9 +69,9 @@ fn format_line(mut obj: Map<String, Value>, _mode: &Output, color_output: bool) 
     };
 
     // TODO: Implement --short timestamp
-    match extract_date(&obj) {
+    match extract_time(&obj) {
         Some(t) => {
-            result.push_str(format!("{}", t.0.format("%H:%M:%S%.3f")).as_str());
+            result.push_str(t.0.as_str());
             obj.shift_remove(t.1);
         }
         None => result.push_str("00:00:000.000"),
@@ -102,17 +101,10 @@ fn format_line(mut obj: Map<String, Value>, _mode: &Output, color_output: bool) 
         None => result.push_str(" <no message>"),
     };
 
-    // Dump the YAML object
-    let mut out_str = String::new();
-    {
-        let doc = YamlLoader::load_from_str(Value::Object(obj).to_string().as_str()).unwrap();
-        let mut emitter = YamlEmitter::new(&mut out_str);
-        emitter.dump(&doc[0]).unwrap(); // dump the YAML object to a String
-    }
-    if out_str != "---\n{}" && out_str != "---" && out_str != "" {
-        let formatted_data = out_str.trim_start_matches("---").replace('\n', "\n  ");
-        let colored = colorizer(formatted_data.as_str(), colors::Color::Gray);
-        result.push_str(colored.as_str());
+    if !obj.is_empty() {
+        let mut other_fields = String::from("\n  ");
+        fields::write_value(&mut other_fields, &Value::Object(obj), 2);
+        result.push_str(colorizer(other_fields.as_str(), colors::Color::Gray).as_str());
     }
 
     return result;
@@ -245,12 +237,12 @@ mod test {
             let input_str = format!("{{\"{}\":\"{}\"}}", key, value);
 
             let input = serde_json::from_str(input_str.as_str()).unwrap();
-            let result = extract_date(&input).unwrap();
+            let result = extract_time(&input).unwrap();
 
             let result_key = result.1;
-            let result_value = result.0.to_rfc3339().replace("+00:00", ".000Z");
+            let result_value = result.0;
             assert_eq!(result_key, key);
-            assert_eq!(result_value, String::from(value));
+            assert_eq!(result_value, value[11..23]);
         }
     }
 

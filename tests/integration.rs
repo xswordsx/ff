@@ -3,22 +3,21 @@ use std::string::String;
 
 macro_rules! test_plain_type {
     ($func_name:ident, $val:expr) => {
-        paste::item! {
-            #[test]
-            fn [< json_plain_type_ $func_name >] () {
-                let mut cmd = Command::cargo_bin("ff").unwrap();
-                cmd.write_stdin(stringify!($val)).assert()
-                    .success()
-                    .stdout(String::from(stringify!($val))+"\n");
-            }
+        #[test]
+        fn $func_name() {
+            let mut cmd = Command::cargo_bin("ff").unwrap();
+            cmd.write_stdin(stringify!($val))
+                .assert()
+                .success()
+                .stdout(String::from(stringify!($val)) + "\n");
         }
     };
 }
 
-test_plain_type!(boolean, false);
-test_plain_type!(null, null);
-test_plain_type!(number, 1234);
-test_plain_type!(string, "hello");
+test_plain_type!(json_plain_type_boolean, false);
+test_plain_type!(json_plain_type_null, null);
+test_plain_type!(json_plain_type_number, 1234);
+test_plain_type!(json_plain_type_string, "hello");
 
 #[test]
 fn empty_lines() {
